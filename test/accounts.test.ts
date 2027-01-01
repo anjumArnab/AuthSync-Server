@@ -1,0 +1,290 @@
+import { test } from 'node:test';
+import assert from 'node:assert';
+import type { AccountsDeps } from '../src/services/accounts';
+import type { FirebaseAuth, FirebaseUserRecord } from '../src/services/firebaseAuth';
+import { HttpError } from '../src/lib/httpError';
+import {
+  linkAccount,
+  listAccounts,
+  setPreferredAccount,
+  unlinkAccount,
+  MAX_LINKED_ACCOUNTS,
+} from '../src/services/accounts';
+
+type UserRow = FirebaseUserRecord & { preferredUid: string | null; createdAt: Date; updatedAt: Date };
+type LinkRow = {
+  id: string;
+  ownerUid: string;
+  linkedUid: string;
+  nickname: string | null;
+  createdAt: Date;
+  lastUsedAt: Date | null;
+};
+
+function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
+  let nextId = 1;
+  const users = new Map<string, UserRow>();
+  const links = new Map<string, LinkRow>();
+  const now = new Date('2027-01-01T00:00:00.000Z');
+
+  for (const user of seedUsers) {
+    users.set(user.uid, { ...user, preferredUid: null, createdAt: now, updatedAt: now });
+  }
+
+  const linkKey = (ownerUid: string, linkedUid: string) => `${ownerUid}|${linkedUid}`;
+
+  const matchesLink = (link: LinkRow, where: Record<string, any>): boolean => {
+    if (where.ownerUid && link.ownerUid !== where.ownerUid) return false;
+    if (where.OR) return where.OR.some((clause: Record<string, any>) => matchesClause(link, clause));
+    return true;
+  };
+
+  const matchesClause = (link: LinkRow, clause: Record<string, any>): boolean => {
+    if (clause.nickname?.contains !== undefined) {
+      return (link.nickname ?? '').toLowerCase().includes(clause.nickname.contains.toLowerCase());
+    }
+    const linked = users.get(link.linkedUid);
+    const field = clause.linked?.email ? 'email' : clause.linked?.displayName ? 'displayName' : null;
+    if (field) {
+      const needle = clause.linked[field].contains.toLowerCase();
+      return (linked?.[field] ?? '').toLowerCase().includes(needle);
+    }
+    return false;
+  };
+
+  const withLinked = (link: LinkRow) => ({ ...link, linked: users.get(link.linkedUid)! });
+
+  const db = {
+    user: {
+      async findUnique({ where }: any) {
+        return users.get(where.uid) ?? null;
+      },
+      async upsert({ where, create, update }: any) {
+        const existing = users.get(where.uid);
+        if (existing) {
+          Object.assign(existing, update, { updatedAt: new Date() });
+          return { ...existing };
+        }
+        const row: UserRow = {
+          uid: create.uid,
+          email: create.email ?? null,
+          displayName: create.displayName ?? null,
+          photoURL: create.photoURL ?? null,
+          emailVerified: create.emailVerified ?? false,
+          preferredUid: create.preferredUid ?? null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        users.set(row.uid, row);
+        return { ...row };
+      },
+      async updateMany({ where, data }: any) {
+        let count = 0;
+        for (const user of users.values()) {
+          if (where.uid?.in?.includes(user.uid) && where.preferredUid?.in?.includes(user.preferredUid)) {
+            user.preferredUid = data.preferredUid;
+            count += 1;
+          }
+        }
+        return { count };
+      },
+    },
+    linkedAccount: {
+      async findUnique({ where }: any) {
+        const key = linkKey(where.ownerUid_linkedUid.ownerUid, where.ownerUid_linkedUid.linkedUid);
+        return links.get(key) ?? null;
+      },
+      async findUniqueOrThrow({ where }: any) {
+        const key = linkKey(where.ownerUid_linkedUid.ownerUid, where.ownerUid_linkedUid.linkedUid);
+        const link = links.get(key);
+        if (!link) throw new Error('Not found');
+        return withLinked(link);
+      },
+      async findMany({ where, orderBy, skip = 0, take = 100 }: any) {
+        let rows = [...links.values()].filter((link) => matchesLink(link, where));
+        const direction = orderBy.linked?.displayName ?? orderBy.lastUsedAt ?? orderBy.createdAt;
+        const order = orderBy.linked ? orderBy.linked.displayName : direction;
+        const key = orderBy.linked ? null : Object.keys(orderBy)[0]!;
+        rows.sort((a, b) => {
+          const aValue = key ? (a as any)[key] : users.get(a.linkedUid)?.displayName;
+          const bValue = key ? (b as any)[key] : users.get(b.linkedUid)?.displayName;
+          const av = aValue instanceof Date ? aValue.getTime() : (aValue ?? '');
+          const bv = bValue instanceof Date ? bValue.getTime() : (bValue ?? '');
+          return av < bv ? -1 : av > bv ? 1 : 0;
+        });
+        if (order === 'desc') rows.reverse();
+        return rows.slice(skip, skip + take).map(withLinked);
+      },
+      async count({ where }: any) {
+        return [...links.values()].filter((link) => matchesLink(link, where)).length;
+      },
+      async createMany({ data }: any) {
+        for (const row of data) {
+          const key = linkKey(row.ownerUid, row.linkedUid);
+          if (links.has(key)) {
+            const error = new Error('Unique constraint failed') as Error & { code: string };
+            error.code = 'P2002';
+            throw error;
+          }
+          links.set(key, {
+            id: String(nextId++),
+            ownerUid: row.ownerUid,
+            linkedUid: row.linkedUid,
+            nickname: row.nickname ?? null,
+            createdAt: new Date(now),
+            lastUsedAt: null,
+          });
+        }
+        return { count: data.length };
+      },
+      async deleteMany({ where }: any) {
+        let count = 0;
+        for (const clause of where.OR as Array<{ ownerUid: string; linkedUid: string }>) {
+          const key = linkKey(clause.ownerUid, clause.linkedUid);
+          if (links.delete(key)) count += 1;
+        }
+        return { count };
+      },
+    },
+    async $transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
+      return fn(db);
+    },
+  };
+
+  const alice: FirebaseUserRecord = {
+    uid: 'alice',
+    email: 'alice@example.com',
+    displayName: 'Alice',
+    photoURL: null,
+    emailVerified: true,
+  };
+  const bob: FirebaseUserRecord = {
+    uid: 'bob',
+    email: 'bob@example.com',
+    displayName: 'Bob',
+    photoURL: null,
+    emailVerified: true,
+  };
+
+  const auth: FirebaseAuth = {
+    async verifyIdToken(idToken: string) {
+      if (idToken === 'token-bob') return { uid: 'bob' } as any;
+      if (idToken === 'token-alice') return { uid: 'alice' } as any;
+      throw new Error('invalid token');
+    },
+    async getUser(uid: string) {
+      if (uid === 'alice') return alice;
+      if (uid === 'bob') return bob;
+      const error = new Error('user not found') as Error & { code: string };
+      error.code = 'auth/user-not-found';
+      throw error;
+    },
+  };
+
+  const deps: AccountsDeps = {
+    db: db as unknown as AccountsDeps['db'],
+    auth,
+  };
+
+  return { deps, users, links };
+}
+
+function assertHttpError(fn: () => Promise<unknown>, status: number, message: string) {
+  return assert.rejects(fn, (error: unknown) => {
+    assert.ok(error instanceof HttpError);
+    assert.strictEqual(error.status, status);
+    assert.strictEqual(error.message, message);
+    return true;
+  });
+}
+
+test('linkAccount creates symmetric links and caches both users', async () => {
+  const { deps, users, links } = makeFakeDeps();
+
+  const account = await linkAccount('alice', { idToken: 'token-bob', nickname: 'Work' }, deps);
+
+  assert.strictEqual(account.uid, 'bob');
+  assert.strictEqual(account.nickname, 'Work');
+  assert.strictEqual(account.isPreferred, false);
+  assert.strictEqual(links.has('alice|bob'), true);
+  assert.strictEqual(links.has('bob|alice'), true);
+  assert.strictEqual(users.get('alice')?.email, 'alice@example.com');
+  assert.strictEqual(users.get('bob')?.displayName, 'Bob');
+});
+
+test('linkAccount rejects invalid token, self-link, duplicate, and account limit', async () => {
+  const { deps } = makeFakeDeps();
+
+  await assertHttpError(
+    () => linkAccount('alice', { idToken: 'not-a-token' }, deps),
+    400,
+    'Invalid or expired account token'
+  );
+  await assertHttpError(
+    () => linkAccount('alice', { idToken: 'token-alice' }, deps),
+    400,
+    'Self-linking is not allowed'
+  );
+
+  await linkAccount('alice', { idToken: 'token-bob' }, deps);
+  await assertHttpError(
+    () => linkAccount('alice', { idToken: 'token-bob' }, deps),
+    409,
+    'Account already linked'
+  );
+
+  const { deps: limitedDeps } = makeFakeDeps();
+  limitedDeps.db.linkedAccount.count = (async () => MAX_LINKED_ACCOUNTS) as any;
+  await assertHttpError(
+    () => linkAccount('alice', { idToken: 'token-bob' }, limitedDeps),
+    400,
+    `You can link at most ${MAX_LINKED_ACCOUNTS} accounts`
+  );
+});
+
+test('listAccounts returns linked accounts with preferred flag, search, and pagination', async () => {
+  const { deps } = makeFakeDeps();
+  await linkAccount('alice', { idToken: 'token-bob', nickname: 'Work' }, deps);
+  await setPreferredAccount('alice', 'bob', deps);
+
+  const result = await listAccounts(
+    'alice',
+    { limit: 20, offset: 0, sort: 'createdAt', order: 'desc', q: 'bob@' },
+    deps
+  );
+
+  assert.strictEqual(result.preferredUid, 'bob');
+  assert.strictEqual(result.pagination.total, 1);
+  assert.strictEqual(result.accounts.length, 1);
+  assert.strictEqual(result.accounts[0]?.uid, 'bob');
+  assert.strictEqual(result.accounts[0]?.isPreferred, true);
+
+  const noMatch = await listAccounts(
+    'alice',
+    { limit: 20, offset: 0, sort: 'createdAt', order: 'desc', q: 'nobody' },
+    deps
+  );
+  assert.strictEqual(noMatch.accounts.length, 0);
+  assert.strictEqual(noMatch.pagination.total, 0);
+});
+
+test('setPreferredAccount rejects unlinked accounts and supports clearing', async () => {
+  const { deps } = makeFakeDeps();
+  await linkAccount('alice', { idToken: 'token-bob' }, deps);
+
+  await assertHttpError(() => setPreferredAccount('alice', 'ghost', deps), 404, 'Account is not linked');
+  assert.strictEqual(await setPreferredAccount('alice', 'bob', deps), 'bob');
+  assert.strictEqual(await setPreferredAccount('alice', null, deps), null);
+});
+
+test('unlinkAccount removes both link directions and clears preferred', async () => {
+  const { deps, links, users } = makeFakeDeps();
+  await linkAccount('alice', { idToken: 'token-bob' }, deps);
+  await setPreferredAccount('alice', 'bob', deps);
+
+  await unlinkAccount('alice', 'bob', deps);
+
+  assert.strictEqual(links.size, 0);
+  assert.strictEqual(users.get('alice')?.preferredUid, null);
+  await assertHttpError(() => unlinkAccount('alice', 'bob', deps), 404, 'Account is not linked');
+});

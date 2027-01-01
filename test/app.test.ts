@@ -46,6 +46,26 @@ test('removed /api/validateToken is not exposed', async () => {
   assert.notStrictEqual(res.status, 200);
 });
 
+test('accounts routes require a bearer token', async () => {
+  const requests = [
+    fetch(`${base}/api/accounts`),
+    fetch(`${base}/api/accounts/link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: 'x'.repeat(20) }),
+    }),
+    fetch(`${base}/api/accounts/bob`, { method: 'DELETE' }),
+    fetch(`${base}/api/accounts/preferred`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: 'bob' }),
+    }),
+  ];
+  for (const res of await Promise.all(requests)) {
+    assert.strictEqual(res.status, 401);
+  }
+});
+
 test('unknown routes return 404 JSON', async () => {
   const res = await fetch(`${base}/nope`);
   assert.strictEqual(res.status, 404);

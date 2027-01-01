@@ -36,7 +36,9 @@ test/                      node:test suite
 
 ```bash
 npm install
-cp .env.example .env   # PowerShell: Copy-Item .env.example .env
+cp .env.example .env     # PowerShell: Copy-Item .env.example .env
+docker compose up -d db  # local PostgreSQL (port 5434 by default)
+npm run db:migrate       # apply migrations
 npm run dev
 ```
 
@@ -61,6 +63,11 @@ The server exits at startup if Firebase credentials are missing. Provide either 
 | `FIREBASE_PROJECT_ID` | yes | Firebase project ID |
 | `FIREBASE_SERVICE_ACCOUNT_KEY` | yes* | Service account JSON on one line (*or `serviceAccountKey.json` in the project root) |
 | `CORS_ORIGINS` | no | Comma-separated browser origins; unset allows any in dev and none in production. Native clients are unaffected. |
+| `DATABASE_URL` | yes | PostgreSQL connection string used by Prisma and the app (see **Database** below) |
+
+### Database
+
+PostgreSQL is required for the database layer. A local instance is defined in `docker-compose.yml` (user/password/db `authsync`, host port `5434` by default to avoid clashing with an existing local Postgres). Start it with `docker compose up -d db` and apply migrations with `npm run db:migrate`. Override `DATABASE_URL` (and `POSTGRES_PORT` for compose) as needed; production should supply its own managed Postgres URL via environment variables and never commit real credentials.
 
 ## API examples
 

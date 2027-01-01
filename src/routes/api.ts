@@ -4,11 +4,14 @@ import verifyFirebaseToken from '../middleware/verifyFirebaseToken';
 import { validate } from '../middleware/validate';
 import { generateTokenBody, type GenerateTokenBody } from '../schemas/token';
 import { profileParams } from '../schemas/profile';
+import accountsRoutes from './accounts';
 
 const router = express.Router();
 
 // Every /api route requires a valid Firebase ID token.
 router.use(verifyFirebaseToken);
+
+router.use('/accounts', accountsRoutes);
 
 // Generate a custom token so the app can switch back to this account later.
 router.post('/generateCustomToken', validate({ body: generateTokenBody }), async (req, res) => {

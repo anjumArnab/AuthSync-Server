@@ -24,6 +24,8 @@ Unknown fields in request bodies/queries/params are rejected (`strict` schemas),
 
 Rate limit: 100 requests per 15 minutes per IP on `/api/*`.
 
+ID tokens are verified with **revocation checking** enabled (`checkRevoked`), so tokens for revoked accounts are rejected before their natural expiry.
+
 ---
 
 ## `GET /health`
@@ -43,7 +45,7 @@ No authentication.
 
 ## `POST /api/generateCustomToken`
 
-Generates a Firebase custom token for the authenticated user so the client can switch back to this account later. A user may only request a token for their own UID.
+Generates a Firebase custom token so the client can switch to another account. The requested `uid` must be the caller's own UID or an account directly linked to the caller. Switching to a linked account updates its `lastUsedAt`; requesting a token for yourself updates your `lastActiveAt`. Custom tokens expire after 1 hour.
 
 **Request body**
 ```json
@@ -57,7 +59,7 @@ Generates a Firebase custom token for the authenticated user so the client can s
 | 200 | Success | `{ "success": true, "customToken": "...", "expiresIn": "1h" }` |
 | 400 | Invalid/missing body (e.g. `uid` missing, extra field) | `{ "error": "Validation Error", "message": "Invalid request", "details": [...] }` |
 | 401 | Missing/invalid token | `{ "error": "Unauthorized", "message": "..." }` |
-| 403 | Token UID differs from body `uid` | `{ "error": "Forbidden", "message": "..." }` |
+| 403 | Target `uid` is neither the caller nor a linked account | `{ "error": "Forbidden", "message": "You do not have permission to request a custom token for this UID" }` |
 | 500 | Firebase failure | `{ "error": "Internal Server Error", "message": "Failed to generate custom token" }` |
 
 `details` is included on 500 only when `NODE_ENV=development`.
@@ -179,6 +181,19 @@ Unlinks an account in both directions and clears any preference pointing at eith
 ```
 
 **Errors:** 400 invalid UID, 401 unauthorized, 404 `{ "error": "Not Found", "message": "Account is not linked" }`.
+
+---
+
+## `POST /api/accounts/:uid/revoke`
+
+Revokes Firebase refresh tokens for `:uid` ("sign out everywhere"), removes every link involving that account in either direction, and clears preferences pointing at it (including the target's own preference). Allowed when `:uid` is the caller, the caller is linked to `:uid`, or the caller has the `admin` custom claim.
+
+**200**
+```json
+{ "success": true }
+```
+
+**Errors:** 400 invalid UID, 401 unauthorized, 403 `{ "error": "Forbidden", "message": "You do not have permission to revoke this account" }`.
 
 ---
 

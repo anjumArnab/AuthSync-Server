@@ -5,7 +5,8 @@ TypeScript/Express backend supporting the **authsync** Flutter client. It verifi
 ## What it does
 
 - Verifies `Authorization: Bearer <Firebase ID token>` on every `/api` route.
-- Issues a **custom token** for the caller's own UID, which the client exchanges for a fresh Firebase session when switching accounts.
+- Issues a **custom token** for the caller's own UID or any linked account, which the client exchanges for a fresh Firebase session when switching accounts.
+- Supports **revoking** an account: signs it out everywhere (Firebase refresh-token revocation), removes all its links, and rejects already-issued tokens via revocation-checked verification.
 - Returns a user's Firebase profile (self or admin).
 - Stores linked accounts in PostgreSQL (Prisma): link/unlink another account by proving control with its ID token, list linked accounts with pagination/search/preferred flag, and set a preferred account.
 - Provides an unauthenticated `/health` endpoint.

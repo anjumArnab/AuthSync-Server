@@ -10,6 +10,18 @@ Authorization: Bearer <Firebase ID token>
 
 Errors are JSON: `{ "error": "<type>", "message": "<detail>" }`.
 
+Validation failures (zod) return **400** with field-level details:
+
+```json
+{
+  "error": "Validation Error",
+  "message": "Invalid request",
+  "details": [{ "path": "body.uid", "message": "UID is required" }]
+}
+```
+
+Unknown fields in request bodies/queries/params are rejected (`strict` schemas), and valid values replace the raw inputs.
+
 Rate limit: 100 requests per 15 minutes per IP on `/api/*`.
 
 ---
@@ -43,7 +55,7 @@ Generates a Firebase custom token for the authenticated user so the client can s
 | Status | Meaning | Body |
 |---|---|---|
 | 200 | Success | `{ "success": true, "customToken": "...", "expiresIn": "1h" }` |
-| 400 | Missing `uid` | `{ "error": "Bad Request", "message": "UID is required" }` |
+| 400 | Invalid/missing body (e.g. `uid` missing, extra field) | `{ "error": "Validation Error", "message": "Invalid request", "details": [...] }` |
 | 401 | Missing/invalid token | `{ "error": "Unauthorized", "message": "..." }` |
 | 403 | Token UID differs from body `uid` | `{ "error": "Forbidden", "message": "..." }` |
 | 500 | Firebase failure | `{ "error": "Internal Server Error", "message": "Failed to generate custom token" }` |
@@ -61,6 +73,7 @@ Returns a Firebase user profile. Allowed for the user themselves or a caller who
 | Status | Meaning | Body |
 |---|---|---|
 | 200 | Success | `{ "success": true, "user": { uid, email, displayName, photoURL, emailVerified, creationTime, lastSignInTime } }` |
+| 400 | Invalid `:uid` param | `{ "error": "Validation Error", "message": "Invalid request", "details": [...] }` |
 | 401 | Missing/invalid token | `{ "error": "Unauthorized", ... }` |
 | 403 | Not self and not admin | `{ "error": "Forbidden", "message": "Access denied" }` |
 | 500 | Firebase failure | `{ "error": "Internal Server Error", "message": "Failed to fetch user profile" }` |

@@ -80,6 +80,108 @@ Returns a Firebase user profile. Allowed for the user themselves or a caller who
 
 ---
 
+## `GET /api/accounts`
+
+Lists accounts linked to the authenticated user, with pagination and search.
+
+**Query parameters**
+
+| Param | Type | Default | Description |
+|---|---|---|---|
+| `limit` | integer 1–100 | `20` | Page size |
+| `offset` | integer ≥ 0 | `0` | Number of records to skip |
+| `q` | string ≤ 100 | — | Case-insensitive search over nickname, linked email, linked display name |
+| `sort` | `createdAt` \| `lastUsedAt` \| `displayName` | `createdAt` | Sort field |
+| `order` | `asc` \| `desc` | `desc` | Sort direction |
+
+**200**
+```json
+{
+  "success": true,
+  "preferredUid": "uidWork",
+  "accounts": [
+    {
+      "uid": "uidWork",
+      "email": "work@example.com",
+      "displayName": "Arnab",
+      "photoURL": null,
+      "emailVerified": true,
+      "nickname": "Work",
+      "isPreferred": true,
+      "linkedAt": "2027-01-01T00:00:00.000Z",
+      "lastUsedAt": null
+    }
+  ],
+  "pagination": { "limit": 20, "offset": 0, "total": 1 }
+}
+```
+
+**Errors:** 400 validation, 401 unauthorized.
+
+---
+
+## `POST /api/accounts/link`
+
+Links another Firebase account to the caller. The body must include a valid ID token for the account being linked (proof of control). Links are stored symmetrically so either account can switch to the other. A maximum of **25** linked accounts per user applies.
+
+**Request body**
+```json
+{ "idToken": "<fresh Firebase ID token for the account to link>", "nickname": "Work" }
+```
+`nickname` is optional (1–50 chars).
+
+**201**
+```json
+{
+  "success": true,
+  "account": { "uid": "...", "email": "...", "displayName": "...", "photoURL": null,
+    "emailVerified": true, "nickname": "Work", "isPreferred": false,
+    "linkedAt": "2027-01-01T00:00:00.000Z", "lastUsedAt": null }
+}
+```
+
+**Errors**
+
+| Status | Meaning |
+|---|---|
+| 400 | Validation error, invalid/expired account `idToken`, self-linking, or account limit reached |
+| 401 | Missing/invalid caller token |
+| 409 | Account already linked |
+
+---
+
+## `PUT /api/accounts/preferred`
+
+Marks which linked account should be preselected when switching, or clears the preference.
+
+**Request body**
+```json
+{ "uid": "uidWork" }
+```
+Send `{ "uid": null }` to clear.
+
+**200**
+```json
+{ "success": true, "preferredUid": "uidWork" }
+```
+
+**Errors:** 400 validation, 401 unauthorized, 404 `{ "error": "Not Found", "message": "Account is not linked" }`.
+
+---
+
+## `DELETE /api/accounts/:uid`
+
+Unlinks an account in both directions and clears any preference pointing at either account.
+
+**200**
+```json
+{ "success": true }
+```
+
+**Errors:** 400 invalid UID, 401 unauthorized, 404 `{ "error": "Not Found", "message": "Account is not linked" }`.
+
+---
+
 ## Unknown routes
 
 **404**

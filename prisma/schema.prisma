@@ -1,0 +1,39 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  uid           String    @id
+  email         String?
+  displayName   String?
+  photoURL      String?
+  emailVerified Boolean   @default(false)
+  preferredUid  String?
+  lastActiveAt  DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  linksOwned    LinkedAccount[] @relation("Owner")
+  linksAsTarget LinkedAccount[] @relation("Target")
+
+  @@index([preferredUid])
+}
+
+model LinkedAccount {
+  id         String    @id @default(cuid())
+  ownerUid   String
+  linkedUid  String
+  nickname   String?
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  owner  User @relation("Owner",  fields: [ownerUid],  references: [uid], onDelete: Cascade)
+  linked User @relation("Target", fields: [linkedUid], references: [uid], onDelete: Cascade)
+
+  @@unique([ownerUid, linkedUid])
+  @@index([ownerUid, createdAt])
+  @@index([ownerUid, lastUsedAt])
+}

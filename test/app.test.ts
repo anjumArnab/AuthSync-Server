@@ -55,6 +55,7 @@ test('accounts routes require a bearer token', async () => {
       body: JSON.stringify({ idToken: 'x'.repeat(20) }),
     }),
     fetch(`${base}/api/accounts/bob`, { method: 'DELETE' }),
+    fetch(`${base}/api/accounts/bob/revoke`, { method: 'POST' }),
     fetch(`${base}/api/accounts/preferred`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },

@@ -6,12 +6,19 @@ import { HttpError } from '../src/lib/httpError';
 import {
   linkAccount,
   listAccounts,
+  revokeAccountAccess,
   setPreferredAccount,
   unlinkAccount,
   MAX_LINKED_ACCOUNTS,
 } from '../src/services/accounts';
+import { generateCustomToken } from '../src/services/tokens';
 
-type UserRow = FirebaseUserRecord & { preferredUid: string | null; createdAt: Date; updatedAt: Date };
+type UserRow = FirebaseUserRecord & {
+  preferredUid: string | null;
+  lastActiveAt?: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
 type LinkRow = {
   id: string;
   ownerUid: string;
@@ -25,6 +32,7 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
   let nextId = 1;
   const users = new Map<string, UserRow>();
   const links = new Map<string, LinkRow>();
+  const revoked: string[] = [];
   const now = new Date('2027-01-01T00:00:00.000Z');
 
   for (const user of seedUsers) {
@@ -72,6 +80,7 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
           photoURL: create.photoURL ?? null,
           emailVerified: create.emailVerified ?? false,
           preferredUid: create.preferredUid ?? null,
+          lastActiveAt: create.lastActiveAt ?? null,
           createdAt: now,
           updatedAt: now,
         };
@@ -81,8 +90,14 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
       async updateMany({ where, data }: any) {
         let count = 0;
         for (const user of users.values()) {
-          if (where.uid?.in?.includes(user.uid) && where.preferredUid?.in?.includes(user.preferredUid)) {
-            user.preferredUid = data.preferredUid;
+          const matches = where.OR
+            ? (where.OR as Array<Record<string, unknown>>).some((clause) =>
+                Object.entries(clause).every(([field, value]) => (user as any)[field] === value)
+              )
+            : where.uid?.in?.includes(user.uid) &&
+              where.preferredUid?.in?.includes(user.preferredUid);
+          if (matches) {
+            Object.assign(user, data);
             count += 1;
           }
         }
@@ -137,11 +152,26 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
         }
         return { count: data.length };
       },
+      async updateMany({ where, data }: any) {
+        let count = 0;
+        for (const link of links.values()) {
+          if (link.ownerUid === where.ownerUid && link.linkedUid === where.linkedUid) {
+            Object.assign(link, data);
+            count += 1;
+          }
+        }
+        return { count };
+      },
       async deleteMany({ where }: any) {
         let count = 0;
-        for (const clause of where.OR as Array<{ ownerUid: string; linkedUid: string }>) {
-          const key = linkKey(clause.ownerUid, clause.linkedUid);
-          if (links.delete(key)) count += 1;
+        for (const [key, link] of [...links.entries()]) {
+          const matches = (where.OR as Array<Record<string, string>>).some((clause) =>
+            Object.entries(clause).every(([field, value]) => (link as any)[field] === value)
+          );
+          if (matches) {
+            links.delete(key);
+            count += 1;
+          }
         }
         return { count };
       },
@@ -179,6 +209,12 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
       error.code = 'auth/user-not-found';
       throw error;
     },
+    async createCustomToken(uid: string) {
+      return `custom-token-${uid}`;
+    },
+    async revokeRefreshTokens(uid: string) {
+      revoked.push(uid);
+    },
   };
 
   const deps: AccountsDeps = {
@@ -186,7 +222,7 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
     auth,
   };
 
-  return { deps, users, links };
+  return { deps, users, links, revoked };
 }
 
 function assertHttpError(fn: () => Promise<unknown>, status: number, message: string) {
@@ -287,4 +323,56 @@ test('unlinkAccount removes both link directions and clears preferred', async ()
   assert.strictEqual(links.size, 0);
   assert.strictEqual(users.get('alice')?.preferredUid, null);
   await assertHttpError(() => unlinkAccount('alice', 'bob', deps), 404, 'Account is not linked');
+});
+
+test('generateCustomToken allows self and linked accounts and updates usage timestamps', async () => {
+  const { deps, users, links } = makeFakeDeps();
+
+  const self = await generateCustomToken('alice', 'alice', deps);
+  assert.strictEqual(self.customToken, 'custom-token-alice');
+  assert.strictEqual(self.expiresIn, '1h');
+  assert.ok(users.get('alice')?.lastActiveAt instanceof Date);
+
+  await linkAccount('alice', { idToken: 'token-bob' }, deps);
+  const linked = await generateCustomToken('alice', 'bob', deps);
+  assert.strictEqual(linked.customToken, 'custom-token-bob');
+  assert.ok(links.get('alice|bob')?.lastUsedAt instanceof Date);
+});
+
+test('generateCustomToken rejects unlinked target accounts', async () => {
+  const { deps } = makeFakeDeps();
+  await assertHttpError(
+    () => generateCustomToken('alice', 'bob', deps),
+    403,
+    'You do not have permission to request a custom token for this UID'
+  );
+});
+
+test('revokeAccountAccess rejects unlinked non-admin and cleans up linked accounts', async () => {
+  const { deps, links, users, revoked } = makeFakeDeps();
+  await linkAccount('alice', { idToken: 'token-bob' }, deps);
+  await setPreferredAccount('alice', 'bob', deps);
+  await setPreferredAccount('bob', 'alice', deps);
+
+  await assertHttpError(
+    () => revokeAccountAccess({ uid: 'ghost' }, 'bob', deps),
+    403,
+    'You do not have permission to revoke this account'
+  );
+
+  await revokeAccountAccess({ uid: 'alice' }, 'bob', deps);
+  assert.deepStrictEqual(revoked, ['bob']);
+  assert.strictEqual(links.size, 0);
+  assert.strictEqual(users.get('alice')?.preferredUid, null);
+  assert.strictEqual(users.get('bob')?.preferredUid, null);
+});
+
+test('revokeAccountAccess permits self and admin callers', async () => {
+  const selfRun = makeFakeDeps();
+  await revokeAccountAccess({ uid: 'alice' }, 'alice', selfRun.deps);
+  assert.deepStrictEqual(selfRun.revoked, ['alice']);
+
+  const adminRun = makeFakeDeps();
+  await revokeAccountAccess({ uid: 'admin-uid', admin: true }, 'bob', adminRun.deps);
+  assert.deepStrictEqual(adminRun.revoked, ['bob']);
 });

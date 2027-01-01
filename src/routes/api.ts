@@ -1,9 +1,12 @@
 import express from 'express';
 import admin from 'firebase-admin';
+import { asyncHandler } from '../lib/asyncHandler';
+import { HttpError } from '../lib/httpError';
 import verifyFirebaseToken from '../middleware/verifyFirebaseToken';
 import { validate } from '../middleware/validate';
 import { generateTokenBody, type GenerateTokenBody } from '../schemas/token';
 import { profileParams } from '../schemas/profile';
+import { generateCustomToken } from '../services/tokens';
 import accountsRoutes from './accounts';
 
 const router = express.Router();
@@ -13,42 +16,35 @@ router.use(verifyFirebaseToken);
 
 router.use('/accounts', accountsRoutes);
 
-// Generate a custom token so the app can switch back to this account later.
-router.post('/generateCustomToken', validate({ body: generateTokenBody }), async (req, res) => {
-  try {
+// Generate a custom token for the caller's own UID or a linked account.
+router.post(
+  '/generateCustomToken',
+  validate({ body: generateTokenBody }),
+  asyncHandler(async (req, res) => {
     const { uid } = req.body as GenerateTokenBody;
-    const user = req.user!;
 
-    // A user may only request a token for their own UID.
-    if (user.uid !== uid) {
-      res.status(403).json({
-        error: 'Forbidden',
-        message: 'You do not have permission to request a custom token for this UID',
+    try {
+      const result = await generateCustomToken(req.user!.uid, uid);
+
+      console.log(`Custom token generated for user: ${uid} at ${new Date().toISOString()}`);
+
+      res.json({
+        success: true,
+        ...result,
       });
-      return;
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      console.error('Error generating custom token:', error);
+      res.status(500).json({
+        error: 'Internal Server Error',
+        message: 'Failed to generate custom token',
+        details: process.env.NODE_ENV === 'development'
+          ? error instanceof Error ? error.message : undefined
+          : undefined,
+      });
     }
-
-    const customToken = await admin.auth().createCustomToken(uid);
-
-    // Log without exposing the token.
-    console.log(`Custom token generated for user: ${uid} at ${new Date().toISOString()}`);
-
-    res.json({
-      success: true,
-      customToken,
-      expiresIn: '1h',
-    });
-  } catch (error) {
-    console.error('Error generating custom token:', error);
-    res.status(500).json({
-      error: 'Internal Server Error',
-      message: 'Failed to generate custom token',
-      details: process.env.NODE_ENV === 'development'
-        ? error instanceof Error ? error.message : undefined
-        : undefined,
-    });
-  }
-});
+  })
+);
 
 router.get('/userProfile/:uid', validate({ params: profileParams }), async (req, res) => {
   try {

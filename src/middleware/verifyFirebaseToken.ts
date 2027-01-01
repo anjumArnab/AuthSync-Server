@@ -1,7 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import admin from 'firebase-admin';
 
-/** Requires `Authorization: Bearer <Firebase ID token>`; sets `req.user`. */
 async function verifyFirebaseToken(
   req: Request,
   res: Response,
@@ -18,7 +17,7 @@ async function verifyFirebaseToken(
 
   try {
     const idToken = authHeader.slice('Bearer '.length);
-    req.user = await admin.auth().verifyIdToken(idToken);
+    req.user = await admin.auth().verifyIdToken(idToken, true);
     next();
   } catch (error) {
     console.error('Token verification error:', error);

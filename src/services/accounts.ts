@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client';
 import { prisma } from '../db/prisma';
-import { badRequest, conflict, notFound } from '../lib/httpError';
+import { badRequest, conflict, forbidden, notFound } from '../lib/httpError';
 import type { ListAccountsQuery, LinkAccountBody } from '../schemas/accounts';
 import { firebaseAuth, type FirebaseAuth } from './firebaseAuth';
 import { upsertFirebaseUser } from './users';
@@ -221,4 +221,31 @@ export async function isLinked(
     select: { id: true },
   });
   return link !== null;
+}
+
+export async function revokeAccountAccess(
+  caller: { uid: string; admin?: boolean },
+  targetUid: string,
+  deps: AccountsDeps = defaultDeps
+): Promise<void> {
+  const allowed =
+    caller.uid === targetUid ||
+    caller.admin === true ||
+    (await isLinked(caller.uid, targetUid, deps));
+
+  if (!allowed) {
+    throw forbidden('You do not have permission to revoke this account');
+  }
+
+  await deps.auth.revokeRefreshTokens(targetUid);
+
+  await deps.db.$transaction(async (tx) => {
+    await tx.linkedAccount.deleteMany({
+      where: { OR: [{ ownerUid: targetUid }, { linkedUid: targetUid }] },
+    });
+    await tx.user.updateMany({
+      where: { OR: [{ uid: targetUid }, { preferredUid: targetUid }] },
+      data: { preferredUid: null },
+    });
+  });
 }

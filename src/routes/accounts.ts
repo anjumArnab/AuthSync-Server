@@ -13,6 +13,7 @@ import {
 import {
   linkAccount,
   listAccounts,
+  revokeAccountAccess,
   setPreferredAccount,
   unlinkAccount,
 } from '../services/accounts';
@@ -45,6 +46,18 @@ router.put(
     const { uid } = req.body as PreferredAccountBody;
     const preferredUid = await setPreferredAccount(req.user!.uid, uid);
     res.json({ success: true, preferredUid });
+  })
+);
+
+router.post(
+  '/:uid/revoke',
+  validate({ params: accountParams }),
+  asyncHandler(async (req, res) => {
+    await revokeAccountAccess(
+      { uid: req.user!.uid, admin: req.user!.admin },
+      req.params.uid
+    );
+    res.json({ success: true });
   })
 );
 

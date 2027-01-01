@@ -27,6 +27,14 @@ export const firebaseAuth = {
   async getUser(uid: string): Promise<FirebaseUserRecord> {
     return toFirebaseUser(await admin.auth().getUser(uid));
   },
+
+  createCustomToken(uid: string): Promise<string> {
+    return admin.auth().createCustomToken(uid);
+  },
+
+  async revokeRefreshTokens(uid: string): Promise<void> {
+    await admin.auth().revokeRefreshTokens(uid);
+  },
 };
 
 export type FirebaseAuth = typeof firebaseAuth;

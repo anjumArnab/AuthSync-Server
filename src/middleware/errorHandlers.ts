@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
+import { HttpError } from '../lib/httpError';
 
 export function notFound(req: Request, res: Response): void {
   res.status(404).json({
@@ -22,6 +23,14 @@ export function errorHandler(
         path: issue.path.join('.'),
         message: issue.message,
       })),
+    });
+    return;
+  }
+
+  if (error instanceof HttpError) {
+    res.status(error.status).json({
+      error: error.error,
+      message: error.message,
     });
     return;
   }

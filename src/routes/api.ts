@@ -1,6 +1,9 @@
 import express from 'express';
 import admin from 'firebase-admin';
 import verifyFirebaseToken from '../middleware/verifyFirebaseToken';
+import { validate } from '../middleware/validate';
+import { generateTokenBody, type GenerateTokenBody } from '../schemas/token';
+import { profileParams } from '../schemas/profile';
 
 const router = express.Router();
 
@@ -8,18 +11,10 @@ const router = express.Router();
 router.use(verifyFirebaseToken);
 
 // Generate a custom token so the app can switch back to this account later.
-router.post('/generateCustomToken', async (req, res) => {
+router.post('/generateCustomToken', validate({ body: generateTokenBody }), async (req, res) => {
   try {
-    const { uid } = req.body as { uid?: string };
+    const { uid } = req.body as GenerateTokenBody;
     const user = req.user!;
-
-    if (!uid) {
-      res.status(400).json({
-        error: 'Bad Request',
-        message: 'UID is required',
-      });
-      return;
-    }
 
     // A user may only request a token for their own UID.
     if (user.uid !== uid) {
@@ -52,7 +47,7 @@ router.post('/generateCustomToken', async (req, res) => {
   }
 });
 
-router.get('/userProfile/:uid', async (req, res) => {
+router.get('/userProfile/:uid', validate({ params: profileParams }), async (req, res) => {
   try {
     const { uid } = req.params;
     const user = req.user!;

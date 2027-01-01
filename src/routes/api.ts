@@ -1,6 +1,6 @@
-const express = require('express');
-const admin = require('firebase-admin');
-const verifyFirebaseToken = require('../middleware/verifyFirebaseToken');
+import express from 'express';
+import admin from 'firebase-admin';
+import verifyFirebaseToken from '../middleware/verifyFirebaseToken';
 
 const router = express.Router();
 
@@ -10,21 +10,24 @@ router.use(verifyFirebaseToken);
 // Generate a custom token so the app can switch back to this account later.
 router.post('/generateCustomToken', async (req, res) => {
   try {
-    const { uid } = req.body;
+    const { uid } = req.body as { uid?: string };
+    const user = req.user!;
 
     if (!uid) {
-      return res.status(400).json({
+      res.status(400).json({
         error: 'Bad Request',
         message: 'UID is required',
       });
+      return;
     }
 
     // A user may only request a token for their own UID.
-    if (req.user.uid !== uid) {
-      return res.status(403).json({
+    if (user.uid !== uid) {
+      res.status(403).json({
         error: 'Forbidden',
         message: 'You do not have permission to request a custom token for this UID',
       });
+      return;
     }
 
     const customToken = await admin.auth().createCustomToken(uid);
@@ -42,7 +45,9 @@ router.post('/generateCustomToken', async (req, res) => {
     res.status(500).json({
       error: 'Internal Server Error',
       message: 'Failed to generate custom token',
-      details: process.env.NODE_ENV === 'development' ? error.message : undefined,
+      details: process.env.NODE_ENV === 'development'
+        ? error instanceof Error ? error.message : undefined
+        : undefined,
     });
   }
 });
@@ -50,12 +55,14 @@ router.post('/generateCustomToken', async (req, res) => {
 router.get('/userProfile/:uid', async (req, res) => {
   try {
     const { uid } = req.params;
+    const user = req.user!;
 
-    if (req.user.uid !== uid && !req.user.admin) {
-      return res.status(403).json({
+    if (user.uid !== uid && !user.admin) {
+      res.status(403).json({
         error: 'Forbidden',
         message: 'Access denied',
       });
+      return;
     }
 
     const userRecord = await admin.auth().getUser(uid);
@@ -81,4 +88,4 @@ router.get('/userProfile/:uid', async (req, res) => {
   }
 });
 
-module.exports = router;
+export default router;

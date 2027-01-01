@@ -1,17 +1,23 @@
-const admin = require('firebase-admin');
+import type { NextFunction, Request, Response } from 'express';
+import admin from 'firebase-admin';
 
 /** Requires `Authorization: Bearer <Firebase ID token>`; sets `req.user`. */
-async function verifyFirebaseToken(req, res, next) {
+async function verifyFirebaseToken(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({
+    res.status(401).json({
       error: 'Unauthorized',
       message: 'Missing or invalid authorization header',
     });
+    return;
   }
 
   try {
-    const idToken = authHeader.split('Bearer ')[1];
+    const idToken = authHeader.slice('Bearer '.length);
     req.user = await admin.auth().verifyIdToken(idToken);
     next();
   } catch (error) {
@@ -23,4 +29,4 @@ async function verifyFirebaseToken(req, res, next) {
   }
 }
 
-module.exports = verifyFirebaseToken;
+export default verifyFirebaseToken;

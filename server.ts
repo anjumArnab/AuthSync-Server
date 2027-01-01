@@ -1,7 +1,7 @@
-require('dotenv').config();
+import 'dotenv/config';
 
-const { initFirebase } = require('./src/config/firebase');
-const { createApp } = require('./src/app');
+import { initFirebase } from './src/config/firebase';
+import { createApp } from './src/app';
 
 const PORT = process.env.PORT || 3000;
 
@@ -19,7 +19,7 @@ createApp().listen(PORT, () => {
 });
 
 // Graceful shutdown
-for (const signal of ['SIGTERM', 'SIGINT']) {
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {
     console.log(`${signal} received, shutting down gracefully`);
     process.exit(0);

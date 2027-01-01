@@ -1,17 +1,17 @@
-const express = require('express');
-const cors = require('cors');
-const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
-const healthRoutes = require('./routes/health');
-const apiRoutes = require('./routes/api');
-const { notFound, errorHandler } = require('./middleware/errorHandlers');
+import express from 'express';
+import cors, { type CorsOptions } from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import healthRoutes from './routes/health';
+import apiRoutes from './routes/api';
+import { notFound, errorHandler } from './middleware/errorHandlers';
 
 /**
  * CORS_ORIGINS is a comma-separated allow-list. Native mobile clients send no
  * Origin header and are unaffected. When unset, any origin is allowed outside
  * production (handy for Flutter web on localhost) and none in production.
  */
-function corsOptions() {
+function corsOptions(): CorsOptions {
   const list = (process.env.CORS_ORIGINS || '')
     .split(',')
     .map((o) => o.trim())
@@ -21,7 +21,7 @@ function corsOptions() {
   return { origin: process.env.NODE_ENV !== 'production', credentials: true };
 }
 
-function createApp() {
+export function createApp() {
   const app = express();
 
   app.use(helmet());
@@ -45,5 +45,3 @@ function createApp() {
 
   return app;
 }
-
-module.exports = { createApp };

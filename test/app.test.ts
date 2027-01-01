@@ -1,22 +1,28 @@
-const { test, before, after } = require('node:test');
-const assert = require('node:assert');
-const { createApp } = require('../src/app');
+import { test, before, after } from 'node:test';
+import assert from 'node:assert';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { createApp } from '../src/app';
 
-let server;
-let base;
+let server: Server;
+let base: string;
 
 before(async () => {
   server = createApp().listen(0);
-  await new Promise((resolve) => server.once('listening', resolve));
-  base = `http://127.0.0.1:${server.address().port}`;
+  await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+  const address = server.address() as AddressInfo;
+  base = `http://127.0.0.1:${address.port}`;
 });
 
-after(() => server.close());
+after(() => {
+  server.close();
+});
 
 test('GET /health reports OK without auth', async () => {
   const res = await fetch(`${base}/health`);
   assert.strictEqual(res.status, 200);
-  assert.strictEqual((await res.json()).status, 'OK');
+  const body = (await res.json()) as { status?: string };
+  assert.strictEqual(body.status, 'OK');
 });
 
 test('POST /api/generateCustomToken requires a bearer token', async () => {
@@ -26,7 +32,8 @@ test('POST /api/generateCustomToken requires a bearer token', async () => {
     body: JSON.stringify({ uid: 'abc' }),
   });
   assert.strictEqual(res.status, 401);
-  assert.strictEqual((await res.json()).error, 'Unauthorized');
+  const body = (await res.json()) as { error?: string };
+  assert.strictEqual(body.error, 'Unauthorized');
 });
 
 test('GET /api/userProfile/:uid requires a bearer token', async () => {
@@ -42,5 +49,6 @@ test('removed /api/validateToken is not exposed', async () => {
 test('unknown routes return 404 JSON', async () => {
   const res = await fetch(`${base}/nope`);
   assert.strictEqual(res.status, 404);
-  assert.strictEqual((await res.json()).error, 'Not Found');
+  const body = (await res.json()) as { error?: string };
+  assert.strictEqual(body.error, 'Not Found');
 });

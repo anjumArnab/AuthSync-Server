@@ -4,6 +4,15 @@ node_modules/
 # Build output
 dist/
 
+# Prisma generated client
+generated/
+
+# Local database files
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
 # Environment variables
 .env
 .env.local
@@ -28,3 +37,4 @@ coverage/
 # OS generated files
 .DS_Store
 Thumbs.db
+/generated/prisma

@@ -37,6 +37,7 @@ test/                      node:test suite
 ```bash
 npm install
 cp .env.example .env   # PowerShell: Copy-Item .env.example .env
+npm run db:migrate     # creates the local SQLite database (prisma)
 npm run dev
 ```
 
@@ -61,6 +62,7 @@ The server exits at startup if Firebase credentials are missing. Provide either 
 | `FIREBASE_PROJECT_ID` | yes | Firebase project ID |
 | `FIREBASE_SERVICE_ACCOUNT_KEY` | yes* | Service account JSON on one line (*or `serviceAccountKey.json` in the project root) |
 | `CORS_ORIGINS` | no | Comma-separated browser origins; unset allows any in dev and none in production. Native clients are unaffected. |
+| `DATABASE_URL` | yes | Prisma database URL (default local SQLite: `file:./dev.db`) |
 
 ## API examples
 

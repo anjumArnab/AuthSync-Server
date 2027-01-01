@@ -1,0 +1,32 @@
+import admin from 'firebase-admin';
+import type { DecodedIdToken, UserRecord } from 'firebase-admin/auth';
+
+export interface FirebaseUserRecord {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  photoURL: string | null;
+  emailVerified: boolean;
+}
+
+function toFirebaseUser(record: UserRecord): FirebaseUserRecord {
+  return {
+    uid: record.uid,
+    email: record.email ?? null,
+    displayName: record.displayName ?? null,
+    photoURL: record.photoURL ?? null,
+    emailVerified: record.emailVerified,
+  };
+}
+
+export const firebaseAuth = {
+  verifyIdToken(idToken: string, checkRevoked = true): Promise<DecodedIdToken> {
+    return admin.auth().verifyIdToken(idToken, checkRevoked);
+  },
+
+  async getUser(uid: string): Promise<FirebaseUserRecord> {
+    return toFirebaseUser(await admin.auth().getUser(uid));
+  },
+};
+
+export type FirebaseAuth = typeof firebaseAuth;

@@ -1,0 +1,224 @@
+import type { Prisma, PrismaClient } from '../../generated/prisma/client';
+import { prisma } from '../db/prisma';
+import { badRequest, conflict, notFound } from '../lib/httpError';
+import type { ListAccountsQuery, LinkAccountBody } from '../schemas/accounts';
+import { firebaseAuth, type FirebaseAuth } from './firebaseAuth';
+import { upsertFirebaseUser } from './users';
+
+export const MAX_LINKED_ACCOUNTS = 25;
+
+export interface AccountsDeps {
+  db: PrismaClient;
+  auth: FirebaseAuth;
+}
+
+const defaultDeps: AccountsDeps = { db: prisma, auth: firebaseAuth };
+
+const linkedUserSelect = {
+  uid: true,
+  email: true,
+  displayName: true,
+  photoURL: true,
+  emailVerified: true,
+} as const;
+
+type LinkWithUser = Prisma.LinkedAccountGetPayload<{
+  include: { linked: { select: typeof linkedUserSelect } };
+}>;
+
+function toAccountSummary(link: LinkWithUser, preferredUid: string | null) {
+  return {
+    uid: link.linked.uid,
+    email: link.linked.email,
+    displayName: link.linked.displayName,
+    photoURL: link.linked.photoURL,
+    emailVerified: link.linked.emailVerified,
+    nickname: link.nickname,
+    isPreferred: link.linked.uid === preferredUid,
+    linkedAt: link.createdAt,
+    lastUsedAt: link.lastUsedAt,
+  };
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'P2002'
+  );
+}
+
+export async function listAccounts(
+  ownerUid: string,
+  query: ListAccountsQuery,
+  deps: AccountsDeps = defaultDeps
+) {
+  const { db } = deps;
+
+  const where: Prisma.LinkedAccountWhereInput = {
+    ownerUid,
+    ...(query.q
+      ? {
+          OR: [
+            { nickname: { contains: query.q, mode: 'insensitive' } },
+            { linked: { email: { contains: query.q, mode: 'insensitive' } } },
+            { linked: { displayName: { contains: query.q, mode: 'insensitive' } } },
+          ],
+        }
+      : {}),
+  };
+
+  const orderBy: Prisma.LinkedAccountOrderByWithRelationInput =
+    query.sort === 'displayName'
+      ? { linked: { displayName: query.order } }
+      : query.sort === 'lastUsedAt'
+        ? { lastUsedAt: query.order }
+        : { createdAt: query.order };
+
+  const [owner, links, total] = await Promise.all([
+    db.user.findUnique({
+      where: { uid: ownerUid },
+      select: { preferredUid: true },
+    }),
+    db.linkedAccount.findMany({
+      where,
+      include: { linked: { select: linkedUserSelect } },
+      orderBy,
+      skip: query.offset,
+      take: query.limit,
+    }),
+    db.linkedAccount.count({ where }),
+  ]);
+
+  const preferredUid = owner?.preferredUid ?? null;
+
+  return {
+    preferredUid,
+    accounts: links.map((link) => toAccountSummary(link, preferredUid)),
+    pagination: {
+      limit: query.limit,
+      offset: query.offset,
+      total,
+    },
+  };
+}
+
+export async function linkAccount(
+  ownerUid: string,
+  input: LinkAccountBody,
+  deps: AccountsDeps = defaultDeps
+) {
+  let targetUid: string;
+  try {
+    const decoded = await deps.auth.verifyIdToken(input.idToken, true);
+    targetUid = decoded.uid;
+  } catch {
+    throw badRequest('Invalid or expired account token');
+  }
+
+  if (targetUid === ownerUid) {
+    throw badRequest('Self-linking is not allowed');
+  }
+
+  const [ownerRecord, targetRecord] = await Promise.all([
+    deps.auth.getUser(ownerUid),
+    deps.auth.getUser(targetUid),
+  ]);
+
+  try {
+    return await deps.db.$transaction(async (tx) => {
+      const existing = await tx.linkedAccount.findUnique({
+        where: { ownerUid_linkedUid: { ownerUid, linkedUid: targetUid } },
+        select: { id: true },
+      });
+      if (existing) throw conflict('Account already linked');
+
+      const linkedCount = await tx.linkedAccount.count({ where: { ownerUid } });
+      if (linkedCount >= MAX_LINKED_ACCOUNTS) {
+        throw badRequest(`You can link at most ${MAX_LINKED_ACCOUNTS} accounts`);
+      }
+
+      await upsertFirebaseUser(tx, ownerRecord);
+      await upsertFirebaseUser(tx, targetRecord);
+
+      // Links are symmetric: each direction gets its own row so either account
+      // can switch to the other later.
+      await tx.linkedAccount.createMany({
+        data: [
+          { ownerUid, linkedUid: targetUid, nickname: input.nickname ?? null },
+          { ownerUid: targetUid, linkedUid: ownerUid },
+        ],
+      });
+
+      const link = await tx.linkedAccount.findUniqueOrThrow({
+        where: { ownerUid_linkedUid: { ownerUid, linkedUid: targetUid } },
+        include: { linked: { select: linkedUserSelect } },
+      });
+      return toAccountSummary(link, null);
+    });
+  } catch (error) {
+    if (isUniqueConstraintError(error)) throw conflict('Account already linked');
+    throw error;
+  }
+}
+
+export async function unlinkAccount(
+  ownerUid: string,
+  targetUid: string,
+  deps: AccountsDeps = defaultDeps
+): Promise<void> {
+  await deps.db.$transaction(async (tx) => {
+    const deleted = await tx.linkedAccount.deleteMany({
+      where: {
+        OR: [
+          { ownerUid, linkedUid: targetUid },
+          { ownerUid: targetUid, linkedUid: ownerUid },
+        ],
+      },
+    });
+    if (deleted.count === 0) throw notFound('Account is not linked');
+
+    await tx.user.updateMany({
+      where: {
+        uid: { in: [ownerUid, targetUid] },
+        preferredUid: { in: [ownerUid, targetUid] },
+      },
+      data: { preferredUid: null },
+    });
+  });
+}
+
+export async function setPreferredAccount(
+  ownerUid: string,
+  targetUid: string | null,
+  deps: AccountsDeps = defaultDeps
+): Promise<string | null> {
+  if (targetUid !== null) {
+    const link = await deps.db.linkedAccount.findUnique({
+      where: { ownerUid_linkedUid: { ownerUid, linkedUid: targetUid } },
+      select: { id: true },
+    });
+    if (!link) throw notFound('Account is not linked');
+  }
+
+  const owner = await deps.db.user.upsert({
+    where: { uid: ownerUid },
+    create: { uid: ownerUid, preferredUid: targetUid },
+    update: { preferredUid: targetUid },
+    select: { preferredUid: true },
+  });
+  return owner.preferredUid;
+}
+
+export async function isLinked(
+  ownerUid: string,
+  targetUid: string,
+  deps: Pick<AccountsDeps, 'db'> = defaultDeps
+): Promise<boolean> {
+  const link = await deps.db.linkedAccount.findUnique({
+    where: { ownerUid_linkedUid: { ownerUid, linkedUid: targetUid } },
+    select: { id: true },
+  });
+  return link !== null;
+}

@@ -11,6 +11,7 @@ import {
   unlinkAccount,
   MAX_LINKED_ACCOUNTS,
   MAX_LINK_AUTH_AGE_SECONDS,
+  MAX_LINK_TRANSACTION_RETRIES,
 } from '../src/services/accounts';
 import { generateCustomToken } from '../src/services/tokens';
 
@@ -34,6 +35,7 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
   const users = new Map<string, UserRow>();
   const links = new Map<string, LinkRow>();
   const revoked: string[] = [];
+  const transactionOptions: Array<{ isolationLevel?: string } | undefined> = [];
   let now = new Date('2027-01-01T00:00:00.000Z');
   const advanceTime = (ms: number) => {
     now = new Date(now.getTime() + ms);
@@ -186,7 +188,11 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
         return { count };
       },
     },
-    async $transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
+    async $transaction<T>(
+      fn: (tx: unknown) => Promise<T>,
+      options?: { isolationLevel?: string }
+    ): Promise<T> {
+      transactionOptions.push(options);
       return fn(db);
     },
   };
@@ -244,7 +250,16 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
     auth,
   };
 
-  return { deps, users, links, revoked, firebaseUsers, tokenAuthTimes, advanceTime };
+  return {
+    deps,
+    users,
+    links,
+    revoked,
+    firebaseUsers,
+    tokenAuthTimes,
+    transactionOptions,
+    advanceTime,
+  };
 }
 
 function assertHttpError(
@@ -313,6 +328,81 @@ test('linkAccount rejects target tokens without auth_time', async () => {
     'REAUTH_REQUIRED'
   );
   assert.strictEqual(links.size, 0);
+});
+
+test('linkAccount rejects when the caller is at the account limit', async () => {
+  const { deps } = makeFakeDeps();
+  deps.db.linkedAccount.count = (async ({ where }: any) =>
+    where.ownerUid === 'alice' ? MAX_LINKED_ACCOUNTS : 0) as any;
+
+  await assertHttpError(
+    () => linkAccount('alice', { idToken: 'token-bob' }, deps),
+    400,
+    `You can link at most ${MAX_LINKED_ACCOUNTS} accounts`
+  );
+});
+
+test('linkAccount rejects when the target is at the account limit', async () => {
+  const { deps } = makeFakeDeps();
+  deps.db.linkedAccount.count = (async ({ where }: any) =>
+    where.ownerUid === 'bob' ? MAX_LINKED_ACCOUNTS : 0) as any;
+
+  await assertHttpError(
+    () => linkAccount('alice', { idToken: 'token-bob' }, deps),
+    400,
+    `The target account can have at most ${MAX_LINKED_ACCOUNTS} linked accounts`
+  );
+});
+
+test('linkAccount uses a serializable transaction', async () => {
+  const { deps, links, transactionOptions } = makeFakeDeps();
+
+  await linkAccount('alice', { idToken: 'token-bob' }, deps);
+
+  assert.strictEqual(links.size, 2);
+  assert.deepStrictEqual(transactionOptions.at(-1), { isolationLevel: 'Serializable' });
+});
+
+test('linkAccount retries the transaction on P2034 and then succeeds', async () => {
+  const { deps, links, transactionOptions } = makeFakeDeps();
+  const originalTransaction = deps.db.$transaction.bind(deps.db);
+  let attempts = 0;
+
+  deps.db.$transaction = (async (fn: any, options?: any) => {
+    attempts += 1;
+    if (attempts <= 2) {
+      const error = new Error('Transaction write conflict') as Error & { code: string };
+      error.code = 'P2034';
+      throw error;
+    }
+    return originalTransaction(fn, options);
+  }) as any;
+
+  const account = await linkAccount('alice', { idToken: 'token-bob' }, deps);
+
+  assert.strictEqual(account.uid, 'bob');
+  assert.strictEqual(attempts, 3);
+  assert.strictEqual(links.size, 2);
+  assert.deepStrictEqual(transactionOptions.at(-1), { isolationLevel: 'Serializable' });
+});
+
+test('linkAccount returns 409 after P2034 retries are exhausted', async () => {
+  const { deps } = makeFakeDeps();
+  let attempts = 0;
+
+  deps.db.$transaction = (async () => {
+    attempts += 1;
+    const error = new Error('Transaction write conflict') as Error & { code: string };
+    error.code = 'P2034';
+    throw error;
+  }) as any;
+
+  await assertHttpError(
+    () => linkAccount('alice', { idToken: 'token-bob' }, deps),
+    409,
+    'Account link conflict due to concurrent updates. Please try again'
+  );
+  assert.strictEqual(attempts, MAX_LINK_TRANSACTION_RETRIES + 1);
 });
 
 test('linkAccount rejects invalid token, self-link, duplicate, and account limit', async () => {

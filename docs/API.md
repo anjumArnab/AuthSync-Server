@@ -133,7 +133,7 @@ Lists accounts linked to the authenticated user, with pagination, search and sor
 
 ## `POST /api/accounts/link`
 
-Links another Firebase account to the caller. The body must include a valid ID token for the account being linked (proof of control). The target account's token must have been authenticated within the last 5 minutes (`auth_time`); otherwise the request fails with `401` and `code: "REAUTH_REQUIRED"`. The client must reauthenticate the target account (sign in to it again) before linking. Links are stored symmetrically so either account can switch to the other. A maximum of **25** linked accounts per user applies.
+Links another Firebase account to the caller. The body must include a valid ID token for the account being linked (proof of control). The target account's token must have been authenticated within the last 5 minutes (`auth_time`); otherwise the request fails with `401` and `code: "REAUTH_REQUIRED"`. The client must reauthenticate the target account (sign in to it again) before linking. Links are stored symmetrically so either account can switch to the other. A maximum of **25** linked accounts applies to both the caller and the target account. The link is created in a `Serializable` transaction; if PostgreSQL raises a serialization/write conflict (Prisma `P2034`), the server retries up to 3 times before returning `409`.
 
 **Request body**
 ```json
@@ -155,10 +155,11 @@ Links another Firebase account to the caller. The body must include a valid ID t
 
 | Status | Meaning |
 |---|---|
-| 400 | Validation error, invalid/expired account `idToken`, self-linking, or account limit reached |
+| 400 | Validation error, invalid/expired account `idToken`, self-linking, or caller/target account limit reached |
 | 401 | Missing/invalid caller token |
 | 401 | Target account token's `auth_time` is older than 5 minutes or missing — client must reauthenticate the target account and retry; response includes `code: "REAUTH_REQUIRED"` |
 | 409 | Account already linked |
+| 409 | Concurrent link conflict after 3 retries (`P2034`) |
 | 500 | Internal error |
 
 Reauthentication error response:

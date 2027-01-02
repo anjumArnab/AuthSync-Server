@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '../../generated/prisma/client';
+import { Prisma, type PrismaClient } from '../../generated/prisma/client';
 import { prisma } from '../db/prisma';
 import { badRequest, conflict, forbidden, notFound, reauthRequired } from '../lib/httpError';
 import type { ListAccountsQuery, LinkAccountBody } from '../schemas/accounts';
@@ -7,6 +7,7 @@ import { upsertFirebaseUser } from './users';
 
 export const MAX_LINKED_ACCOUNTS = 25;
 export const MAX_LINK_AUTH_AGE_SECONDS = 5 * 60;
+export const MAX_LINK_TRANSACTION_RETRIES = 3;
 
 export interface AccountsDeps {
   db: PrismaClient;
@@ -47,6 +48,15 @@ function isUniqueConstraintError(error: unknown): boolean {
     error !== null &&
     'code' in error &&
     (error as { code?: unknown }).code === 'P2002'
+  );
+}
+
+function isWriteConflictError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'P2034'
   );
 }
 
@@ -138,41 +148,61 @@ export async function linkAccount(
     deps.auth.getUser(targetUid),
   ]);
 
-  try {
-    return await deps.db.$transaction(async (tx) => {
-      const existing = await tx.linkedAccount.findUnique({
-        where: { ownerUid_linkedUid: { ownerUid, linkedUid: targetUid } },
-        select: { id: true },
-      });
-      if (existing) throw conflict('Account already linked');
+  const runLinkTransaction = () =>
+    deps.db.$transaction(
+      async (tx) => {
+        const existing = await tx.linkedAccount.findUnique({
+          where: { ownerUid_linkedUid: { ownerUid, linkedUid: targetUid } },
+          select: { id: true },
+        });
+        if (existing) throw conflict('Account already linked');
 
-      const linkedCount = await tx.linkedAccount.count({ where: { ownerUid } });
-      if (linkedCount >= MAX_LINKED_ACCOUNTS) {
-        throw badRequest(`You can link at most ${MAX_LINKED_ACCOUNTS} accounts`);
+        const ownerCount = await tx.linkedAccount.count({ where: { ownerUid } });
+        const targetCount = await tx.linkedAccount.count({ where: { ownerUid: targetUid } });
+        if (ownerCount >= MAX_LINKED_ACCOUNTS) {
+          throw badRequest(`You can link at most ${MAX_LINKED_ACCOUNTS} accounts`);
+        }
+        if (targetCount >= MAX_LINKED_ACCOUNTS) {
+          throw badRequest(
+            `The target account can have at most ${MAX_LINKED_ACCOUNTS} linked accounts`
+          );
+        }
+
+        await upsertFirebaseUser(tx, ownerRecord);
+        await upsertFirebaseUser(tx, targetRecord);
+
+        // Links are symmetric: each direction gets its own row so either account
+        // can switch to the other later.
+        await tx.linkedAccount.createMany({
+          data: [
+            { ownerUid, linkedUid: targetUid, nickname: input.nickname ?? null },
+            { ownerUid: targetUid, linkedUid: ownerUid },
+          ],
+        });
+
+        const link = await tx.linkedAccount.findUniqueOrThrow({
+          where: { ownerUid_linkedUid: { ownerUid, linkedUid: targetUid } },
+          include: { linked: { select: linkedUserSelect } },
+        });
+        return toAccountSummary(link, null);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+    );
+
+  for (let attempt = 0; attempt <= MAX_LINK_TRANSACTION_RETRIES; attempt++) {
+    try {
+      return await runLinkTransaction();
+    } catch (error) {
+      if (isUniqueConstraintError(error)) throw conflict('Account already linked');
+      if (isWriteConflictError(error)) {
+        if (attempt < MAX_LINK_TRANSACTION_RETRIES) continue;
+        throw conflict('Account link conflict due to concurrent updates. Please try again');
       }
-
-      await upsertFirebaseUser(tx, ownerRecord);
-      await upsertFirebaseUser(tx, targetRecord);
-
-      // Links are symmetric: each direction gets its own row so either account
-      // can switch to the other later.
-      await tx.linkedAccount.createMany({
-        data: [
-          { ownerUid, linkedUid: targetUid, nickname: input.nickname ?? null },
-          { ownerUid: targetUid, linkedUid: ownerUid },
-        ],
-      });
-
-      const link = await tx.linkedAccount.findUniqueOrThrow({
-        where: { ownerUid_linkedUid: { ownerUid, linkedUid: targetUid } },
-        include: { linked: { select: linkedUserSelect } },
-      });
-      return toAccountSummary(link, null);
-    });
-  } catch (error) {
-    if (isUniqueConstraintError(error)) throw conflict('Account already linked');
-    throw error;
+      throw error;
+    }
   }
+
+  throw conflict('Account link conflict due to concurrent updates. Please try again');
 }
 
 export async function unlinkAccount(

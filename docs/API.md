@@ -53,6 +53,8 @@ No authentication.
 
 Generates a Firebase custom token so the client can switch to another account. The requested `uid` must be the caller's own UID or an account directly linked to the caller. Switching to a linked account updates its `lastUsedAt`; requesting a token for yourself updates your `lastActiveAt`. Custom tokens expire after 1 hour.
 
+When the target is a linked (non-self) account, the server checks the target's Firebase `tokensValidAfterTime` before creating the token. If the link was created earlier than that time (for example after a password change/reset, email change, or token revocation), the link is stale: both link directions are deleted, any `preferredUid` between the two accounts is cleared, and the request fails with **403**. The user must link the account again.
+
 **Request body**
 ```json
 { "uid": "<firebase uid>" }
@@ -66,6 +68,7 @@ Generates a Firebase custom token so the client can switch to another account. T
 | 400 | Invalid/missing body (e.g. `uid` missing, extra field) | `{ "error": "Validation Error", "message": "Invalid request", "details": [...] }` |
 | 401 | Missing/invalid token | `{ "error": "Unauthorized", "message": "..." }` |
 | 403 | Target `uid` is neither the caller nor a linked account | `{ "error": "Forbidden", "message": "You do not have permission to request a custom token for this UID" }` |
+| 403 | Linked target's credentials changed after the link was created (stale link removed) | `{ "error": "Forbidden", "message": "Account credentials changed. Please link the account again" }` |
 | 500 | Firebase failure | `{ "error": "Internal Server Error", "message": "Failed to generate custom token" }` |
 
 `details` is included on 500 only when `NODE_ENV=development`.

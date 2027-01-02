@@ -33,10 +33,18 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
   const users = new Map<string, UserRow>();
   const links = new Map<string, LinkRow>();
   const revoked: string[] = [];
-  const now = new Date('2027-01-01T00:00:00.000Z');
+  let now = new Date('2027-01-01T00:00:00.000Z');
+  const advanceTime = (ms: number) => {
+    now = new Date(now.getTime() + ms);
+  };
 
   for (const user of seedUsers) {
-    users.set(user.uid, { ...user, preferredUid: null, createdAt: now, updatedAt: now });
+    users.set(user.uid, {
+      ...user,
+      preferredUid: null,
+      createdAt: new Date(now),
+      updatedAt: new Date(now),
+    });
   }
 
   const linkKey = (ownerUid: string, linkedUid: string) => `${ownerUid}|${linkedUid}`;
@@ -79,10 +87,11 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
           displayName: create.displayName ?? null,
           photoURL: create.photoURL ?? null,
           emailVerified: create.emailVerified ?? false,
+          tokensValidAfterTime: create.tokensValidAfterTime ?? null,
           preferredUid: create.preferredUid ?? null,
           lastActiveAt: create.lastActiveAt ?? null,
-          createdAt: now,
-          updatedAt: now,
+          createdAt: new Date(now),
+          updatedAt: new Date(now),
         };
         users.set(row.uid, row);
         return { ...row };
@@ -187,6 +196,7 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
     displayName: 'Alice',
     photoURL: null,
     emailVerified: true,
+    tokensValidAfterTime: null,
   };
   const bob: FirebaseUserRecord = {
     uid: 'bob',
@@ -194,7 +204,12 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
     displayName: 'Bob',
     photoURL: null,
     emailVerified: true,
+    tokensValidAfterTime: null,
   };
+  const firebaseUsers = new Map<string, FirebaseUserRecord>([
+    ['alice', alice],
+    ['bob', bob],
+  ]);
 
   const auth: FirebaseAuth = {
     async verifyIdToken(idToken: string) {
@@ -203,8 +218,8 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
       throw new Error('invalid token');
     },
     async getUser(uid: string) {
-      if (uid === 'alice') return alice;
-      if (uid === 'bob') return bob;
+      const user = firebaseUsers.get(uid);
+      if (user) return user;
       const error = new Error('user not found') as Error & { code: string };
       error.code = 'auth/user-not-found';
       throw error;
@@ -222,7 +237,7 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
     auth,
   };
 
-  return { deps, users, links, revoked };
+  return { deps, users, links, revoked, firebaseUsers, advanceTime };
 }
 
 function assertHttpError(fn: () => Promise<unknown>, status: number, message: string) {
@@ -346,6 +361,61 @@ test('generateCustomToken rejects unlinked target accounts', async () => {
     403,
     'You do not have permission to request a custom token for this UID'
   );
+});
+
+test('generateCustomToken rejects and removes link when target credentials changed after linking', async () => {
+  const { deps, users, links, firebaseUsers } = makeFakeDeps();
+  await linkAccount('alice', { idToken: 'token-bob' }, deps);
+  await setPreferredAccount('alice', 'bob', deps);
+  await setPreferredAccount('bob', 'alice', deps);
+
+  firebaseUsers.get('bob')!.tokensValidAfterTime = '2027-01-02T00:00:00.000Z';
+
+  await assertHttpError(
+    () => generateCustomToken('alice', 'bob', deps),
+    403,
+    'Account credentials changed. Please link the account again'
+  );
+
+  assert.strictEqual(links.size, 0);
+  assert.strictEqual(users.get('alice')?.preferredUid, null);
+  assert.strictEqual(users.get('bob')?.preferredUid, null);
+});
+
+test('generateCustomToken allows a link created after the target credential change', async () => {
+  const { deps, links, firebaseUsers } = makeFakeDeps();
+  await linkAccount('alice', { idToken: 'token-bob' }, deps);
+
+  firebaseUsers.get('bob')!.tokensValidAfterTime = '2026-12-31T23:59:59.000Z';
+
+  const result = await generateCustomToken('alice', 'bob', deps);
+
+  assert.strictEqual(result.customToken, 'custom-token-bob');
+  assert.strictEqual(links.size, 2);
+  assert.ok(links.get('alice|bob')?.lastUsedAt instanceof Date);
+});
+
+test('generateCustomToken allows relinking after a stale link was removed', async () => {
+  const { deps, links, firebaseUsers, advanceTime } = makeFakeDeps();
+  await linkAccount('alice', { idToken: 'token-bob' }, deps);
+
+  firebaseUsers.get('bob')!.tokensValidAfterTime = '2027-01-02T00:00:00.000Z';
+
+  await assertHttpError(
+    () => generateCustomToken('alice', 'bob', deps),
+    403,
+    'Account credentials changed. Please link the account again'
+  );
+  assert.strictEqual(links.size, 0);
+
+  advanceTime(2 * 24 * 60 * 60 * 1000);
+  await linkAccount('alice', { idToken: 'token-bob' }, deps);
+
+  const result = await generateCustomToken('alice', 'bob', deps);
+
+  assert.strictEqual(result.customToken, 'custom-token-bob');
+  assert.strictEqual(links.size, 2);
+  assert.ok(links.get('alice|bob')?.lastUsedAt instanceof Date);
 });
 
 test('revokeAccountAccess rejects unlinked non-admin and cleans up linked accounts', async () => {

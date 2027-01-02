@@ -7,6 +7,7 @@ export interface FirebaseUserRecord {
   displayName: string | null;
   photoURL: string | null;
   emailVerified: boolean;
+  tokensValidAfterTime: string | null;
 }
 
 function toFirebaseUser(record: UserRecord): FirebaseUserRecord {
@@ -16,6 +17,7 @@ function toFirebaseUser(record: UserRecord): FirebaseUserRecord {
     displayName: record.displayName ?? null,
     photoURL: record.photoURL ?? null,
     emailVerified: record.emailVerified,
+    tokensValidAfterTime: record.tokensValidAfterTime ?? null,
   };
 }
 

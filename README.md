@@ -6,6 +6,7 @@ TypeScript/Express backend supporting multi-account Firebase authentication. It 
 
 - Verifies `Authorization: Bearer <Firebase ID token>` on every `/api` route, including revocation checks.
 - Issues a **custom token** for the caller's own UID or any linked account, which the client exchanges for a fresh Firebase session when switching accounts.
+- Rejects stale links when the linked account's Firebase `tokensValidAfterTime` is newer than the link (e.g. after a password reset or token revocation), removing the link and requiring the user to link again.
 - Links another account by proving control with its ID token (symmetric links, up to 25 per user).
 - Lists linked accounts with pagination, search, sorting, and a preferred-account flag.
 - Unlinks accounts and sets or clears the preferred account.

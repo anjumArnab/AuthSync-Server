@@ -20,10 +20,41 @@ export async function generateCustomToken(
   if (!isSelf) {
     const link = await deps.db.linkedAccount.findUnique({
       where: { ownerUid_linkedUid: { ownerUid, linkedUid: targetUid } },
-      select: { id: true },
+      select: { id: true, createdAt: true },
     });
     if (!link) {
       throw forbidden('You do not have permission to request a custom token for this UID');
+    }
+
+    const target = await deps.auth.getUser(targetUid);
+    const tokensValidAfter = target.tokensValidAfterTime
+      ? new Date(target.tokensValidAfterTime)
+      : null;
+
+    if (
+      tokensValidAfter &&
+      !Number.isNaN(tokensValidAfter.getTime()) &&
+      link.createdAt.getTime() < tokensValidAfter.getTime()
+    ) {
+      await deps.db.$transaction(async (tx) => {
+        await tx.linkedAccount.deleteMany({
+          where: {
+            OR: [
+              { ownerUid, linkedUid: targetUid },
+              { ownerUid: targetUid, linkedUid: ownerUid },
+            ],
+          },
+        });
+        await tx.user.updateMany({
+          where: {
+            uid: { in: [ownerUid, targetUid] },
+            preferredUid: { in: [ownerUid, targetUid] },
+          },
+          data: { preferredUid: null },
+        });
+      });
+
+      throw forbidden('Account credentials changed. Please link the account again');
     }
   }
 

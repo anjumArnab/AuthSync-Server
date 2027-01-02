@@ -147,7 +147,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "accounts", "link"]
             },
-            "description": "Link another account using its Firebase ID token as proof of control."
+            "description": "Link another account using its Firebase ID token as proof of control. The token's auth_time must be within the last 5 minutes; otherwise the API returns 401 with code REAUTH_REQUIRED and the client must sign in to the target account again."
           }
         },
         {

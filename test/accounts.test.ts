@@ -10,6 +10,7 @@ import {
   setPreferredAccount,
   unlinkAccount,
   MAX_LINKED_ACCOUNTS,
+  MAX_LINK_AUTH_AGE_SECONDS,
 } from '../src/services/accounts';
 import { generateCustomToken } from '../src/services/tokens';
 
@@ -210,12 +211,18 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
     ['alice', alice],
     ['bob', bob],
   ]);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const tokenAuthTimes = new Map<string, number | undefined>([
+    ['token-bob', nowSeconds],
+    ['token-alice', nowSeconds],
+  ]);
 
   const auth: FirebaseAuth = {
     async verifyIdToken(idToken: string) {
-      if (idToken === 'token-bob') return { uid: 'bob' } as any;
-      if (idToken === 'token-alice') return { uid: 'alice' } as any;
-      throw new Error('invalid token');
+      const uid =
+        idToken === 'token-bob' ? 'bob' : idToken === 'token-alice' ? 'alice' : null;
+      if (!uid) throw new Error('invalid token');
+      return { uid, auth_time: tokenAuthTimes.get(idToken) } as any;
     },
     async getUser(uid: string) {
       const user = firebaseUsers.get(uid);
@@ -237,14 +244,20 @@ function makeFakeDeps(seedUsers: FirebaseUserRecord[] = []) {
     auth,
   };
 
-  return { deps, users, links, revoked, firebaseUsers, advanceTime };
+  return { deps, users, links, revoked, firebaseUsers, tokenAuthTimes, advanceTime };
 }
 
-function assertHttpError(fn: () => Promise<unknown>, status: number, message: string) {
+function assertHttpError(
+  fn: () => Promise<unknown>,
+  status: number,
+  message: string,
+  code?: string
+) {
   return assert.rejects(fn, (error: unknown) => {
     assert.ok(error instanceof HttpError);
     assert.strictEqual(error.status, status);
     assert.strictEqual(error.message, message);
+    if (code !== undefined) assert.strictEqual(error.code, code);
     return true;
   });
 }
@@ -261,6 +274,45 @@ test('linkAccount creates symmetric links and caches both users', async () => {
   assert.strictEqual(links.has('bob|alice'), true);
   assert.strictEqual(users.get('alice')?.email, 'alice@example.com');
   assert.strictEqual(users.get('bob')?.displayName, 'Bob');
+});
+
+test('linkAccount accepts a target token with a recent auth_time', async () => {
+  const { deps, links, tokenAuthTimes } = makeFakeDeps();
+  tokenAuthTimes.set('token-bob', Math.floor(Date.now() / 1000) - 60);
+
+  const account = await linkAccount('alice', { idToken: 'token-bob' }, deps);
+
+  assert.strictEqual(account.uid, 'bob');
+  assert.strictEqual(links.size, 2);
+});
+
+test('linkAccount rejects target tokens with an old auth_time', async () => {
+  const { deps, links, tokenAuthTimes } = makeFakeDeps();
+  tokenAuthTimes.set(
+    'token-bob',
+    Math.floor(Date.now() / 1000) - MAX_LINK_AUTH_AGE_SECONDS - 1
+  );
+
+  await assertHttpError(
+    () => linkAccount('alice', { idToken: 'token-bob' }, deps),
+    401,
+    'Sign in to the account you are linking again, then retry',
+    'REAUTH_REQUIRED'
+  );
+  assert.strictEqual(links.size, 0);
+});
+
+test('linkAccount rejects target tokens without auth_time', async () => {
+  const { deps, links, tokenAuthTimes } = makeFakeDeps();
+  tokenAuthTimes.delete('token-bob');
+
+  await assertHttpError(
+    () => linkAccount('alice', { idToken: 'token-bob' }, deps),
+    401,
+    'Sign in to the account you are linking again, then retry',
+    'REAUTH_REQUIRED'
+  );
+  assert.strictEqual(links.size, 0);
 });
 
 test('linkAccount rejects invalid token, self-link, duplicate, and account limit', async () => {

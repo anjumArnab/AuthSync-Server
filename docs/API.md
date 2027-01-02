@@ -8,7 +8,7 @@ All `/api/*` routes require:
 Authorization: Bearer <Firebase ID token>
 ```
 
-Errors are JSON: `{ "error": "<type>", "message": "<detail>" }`.
+Errors are JSON: `{ "error": "<type>", "message": "<detail>" }`. Some errors also include a machine-readable `code`, e.g. `"code": "REAUTH_REQUIRED"`.
 
 Validation failures (zod) return **400** with field-level details:
 
@@ -133,7 +133,7 @@ Lists accounts linked to the authenticated user, with pagination, search and sor
 
 ## `POST /api/accounts/link`
 
-Links another Firebase account to the caller. The body must include a valid ID token for the account being linked (proof of control). Links are stored symmetrically so either account can switch to the other. A maximum of **25** linked accounts per user applies.
+Links another Firebase account to the caller. The body must include a valid ID token for the account being linked (proof of control). The target account's token must have been authenticated within the last 5 minutes (`auth_time`); otherwise the request fails with `401` and `code: "REAUTH_REQUIRED"`. The client must reauthenticate the target account (sign in to it again) before linking. Links are stored symmetrically so either account can switch to the other. A maximum of **25** linked accounts per user applies.
 
 **Request body**
 ```json
@@ -157,8 +157,18 @@ Links another Firebase account to the caller. The body must include a valid ID t
 |---|---|
 | 400 | Validation error, invalid/expired account `idToken`, self-linking, or account limit reached |
 | 401 | Missing/invalid caller token |
+| 401 | Target account token's `auth_time` is older than 5 minutes or missing — client must reauthenticate the target account and retry; response includes `code: "REAUTH_REQUIRED"` |
 | 409 | Account already linked |
 | 500 | Internal error |
+
+Reauthentication error response:
+```json
+{
+  "error": "Reauthentication Required",
+  "code": "REAUTH_REQUIRED",
+  "message": "Sign in to the account you are linking again, then retry"
+}
+```
 
 ---
 

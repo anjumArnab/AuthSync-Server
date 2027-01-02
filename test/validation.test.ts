@@ -5,6 +5,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { validate } from '../src/middleware/validate';
 import { errorHandler, notFound } from '../src/middleware/errorHandlers';
+import { reauthRequired } from '../src/lib/httpError';
 import { generateTokenBody } from '../src/schemas/token';
 import { listAccountsQuery, preferredAccountBody } from '../src/schemas/accounts';
 import { patchProfileBody } from '../src/schemas/profile';
@@ -33,6 +34,23 @@ function validationApp(): express.Express {
   app.use(errorHandler);
   return app;
 }
+
+test('errorHandler includes the error code for reauthentication errors', async () => {
+  const app = express();
+  app.get('/reauth', (_req, _res, next) => next(reauthRequired('Sign in again')));
+  app.use(errorHandler);
+
+  await withServer(app, async (base) => {
+    const res = await fetch(`${base}/reauth`);
+    assert.strictEqual(res.status, 401);
+    const body = await res.json();
+    assert.deepStrictEqual(body, {
+      error: 'Reauthentication Required',
+      code: 'REAUTH_REQUIRED',
+      message: 'Sign in again',
+    });
+  });
+});
 
 test('validation middleware accepts valid body and strips nothing', async () => {
   await withServer(validationApp(), async (base) => {

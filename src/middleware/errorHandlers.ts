@@ -30,6 +30,7 @@ export function errorHandler(
   if (error instanceof HttpError) {
     res.status(error.status).json({
       error: error.error,
+      ...(error.code ? { code: error.code } : {}),
       message: error.message,
     });
     return;

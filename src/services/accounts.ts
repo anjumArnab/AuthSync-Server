@@ -1,11 +1,12 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client';
 import { prisma } from '../db/prisma';
-import { badRequest, conflict, forbidden, notFound } from '../lib/httpError';
+import { badRequest, conflict, forbidden, notFound, reauthRequired } from '../lib/httpError';
 import type { ListAccountsQuery, LinkAccountBody } from '../schemas/accounts';
 import { firebaseAuth, type FirebaseAuth } from './firebaseAuth';
 import { upsertFirebaseUser } from './users';
 
 export const MAX_LINKED_ACCOUNTS = 25;
+export const MAX_LINK_AUTH_AGE_SECONDS = 5 * 60;
 
 export interface AccountsDeps {
   db: PrismaClient;
@@ -110,11 +111,22 @@ export async function linkAccount(
   deps: AccountsDeps = defaultDeps
 ) {
   let targetUid: string;
+  let authTime: unknown;
   try {
     const decoded = await deps.auth.verifyIdToken(input.idToken, true);
     targetUid = decoded.uid;
+    authTime = decoded.auth_time;
   } catch {
     throw badRequest('Invalid or expired account token');
+  }
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (
+    typeof authTime !== 'number' ||
+    !Number.isFinite(authTime) ||
+    nowSeconds - authTime > MAX_LINK_AUTH_AGE_SECONDS
+  ) {
+    throw reauthRequired('Sign in to the account you are linking again, then retry');
   }
 
   if (targetUid === ownerUid) {

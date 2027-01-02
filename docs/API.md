@@ -20,9 +20,15 @@ Validation failures (zod) return **400** with field-level details:
 }
 ```
 
-Unknown fields in request bodies/queries/params are rejected (`strict` schemas), and valid values replace the raw inputs.
+Unknown fields in request bodies, queries and params are rejected (`strict` schemas), and valid values replace the raw inputs.
 
-Rate limit: 100 requests per 15 minutes per IP on `/api/*`.
+Unhandled server errors return **500**:
+
+```json
+{ "error": "Internal Server Error", "message": "Something went wrong!" }
+```
+
+Rate limit: 100 requests per 15 minutes per IP on `/api/*`. Exceeding it returns **429** with the plain-text message `Too many requests from this IP, please try again later.`
 
 ID tokens are verified with **revocation checking** enabled (`checkRevoked`), so tokens for revoked accounts are rejected before their natural expiry.
 
@@ -84,15 +90,15 @@ Returns a Firebase user profile. Allowed for the user themselves or a caller who
 
 ## `GET /api/accounts`
 
-Lists accounts linked to the authenticated user, with pagination and search.
+Lists accounts linked to the authenticated user, with pagination, search and sorting.
 
 **Query parameters**
 
 | Param | Type | Default | Description |
 |---|---|---|---|
-| `limit` | integer 1–100 | `20` | Page size |
-| `offset` | integer ≥ 0 | `0` | Number of records to skip |
-| `q` | string ≤ 100 | — | Case-insensitive search over nickname, linked email, linked display name |
+| `limit` | integer 1-100 | `20` | Page size |
+| `offset` | integer >= 0 | `0` | Number of records to skip |
+| `q` | string, max 100 | — | Case-insensitive search over nickname, linked email, linked display name |
 | `sort` | `createdAt` \| `lastUsedAt` \| `displayName` | `createdAt` | Sort field |
 | `order` | `asc` \| `desc` | `desc` | Sort direction |
 
@@ -118,7 +124,7 @@ Lists accounts linked to the authenticated user, with pagination and search.
 }
 ```
 
-**Errors:** 400 validation, 401 unauthorized.
+**Errors:** 400 validation, 401 unauthorized, 500 internal error.
 
 ---
 
@@ -130,7 +136,7 @@ Links another Firebase account to the caller. The body must include a valid ID t
 ```json
 { "idToken": "<fresh Firebase ID token for the account to link>", "nickname": "Work" }
 ```
-`nickname` is optional (1–50 chars).
+`nickname` is optional (1-50 chars after trimming).
 
 **201**
 ```json
@@ -149,6 +155,7 @@ Links another Firebase account to the caller. The body must include a valid ID t
 | 400 | Validation error, invalid/expired account `idToken`, self-linking, or account limit reached |
 | 401 | Missing/invalid caller token |
 | 409 | Account already linked |
+| 500 | Internal error |
 
 ---
 
@@ -167,7 +174,7 @@ Send `{ "uid": null }` to clear.
 { "success": true, "preferredUid": "uidWork" }
 ```
 
-**Errors:** 400 validation, 401 unauthorized, 404 `{ "error": "Not Found", "message": "Account is not linked" }`.
+**Errors:** 400 validation, 401 unauthorized, 404 `{ "error": "Not Found", "message": "Account is not linked" }`, 500 internal error.
 
 ---
 
@@ -180,7 +187,7 @@ Unlinks an account in both directions and clears any preference pointing at eith
 { "success": true }
 ```
 
-**Errors:** 400 invalid UID, 401 unauthorized, 404 `{ "error": "Not Found", "message": "Account is not linked" }`.
+**Errors:** 400 invalid UID, 401 unauthorized, 404 `{ "error": "Not Found", "message": "Account is not linked" }`, 500 internal error.
 
 ---
 
@@ -193,7 +200,7 @@ Revokes Firebase refresh tokens for `:uid` ("sign out everywhere"), removes ever
 { "success": true }
 ```
 
-**Errors:** 400 invalid UID, 401 unauthorized, 403 `{ "error": "Forbidden", "message": "You do not have permission to revoke this account" }`.
+**Errors:** 400 invalid UID, 401 unauthorized, 403 `{ "error": "Forbidden", "message": "You do not have permission to revoke this account" }`, 500 internal error.
 
 ---
 

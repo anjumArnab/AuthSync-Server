@@ -1,0 +1,203 @@
+{
+  "info": {
+    "name": "authsync-server",
+    "description": "Postman collection for authsync-server. Set the collection variables before sending requests: baseUrl, idToken (caller's Firebase ID token), uid (caller's UID), targetIdToken (linked account's Firebase ID token), targetUid (linked account's UID).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "idToken", "value": "" },
+    { "key": "uid", "value": "" },
+    { "key": "targetIdToken", "value": "" },
+    { "key": "targetUid", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/health",
+          "host": ["{{baseUrl}}"],
+          "path": ["health"]
+        },
+        "description": "Unauthenticated health check."
+      }
+    },
+    {
+      "name": "Accounts",
+      "item": [
+        {
+          "name": "Generate custom token (self)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{idToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"uid\": \"{{uid}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/generateCustomToken",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "generateCustomToken"]
+            },
+            "description": "Generate a custom token for the caller's own UID."
+          }
+        },
+        {
+          "name": "Generate custom token (linked target)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{idToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"uid\": \"{{targetUid}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/generateCustomToken",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "generateCustomToken"]
+            },
+            "description": "Generate a custom token for a linked account, then exchange it client-side with signInWithCustomToken."
+          }
+        },
+        {
+          "name": "Get own profile",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{idToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/userProfile/{{uid}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "userProfile", "{{uid}}"]
+            },
+            "description": "Fetch the caller's Firebase profile."
+          }
+        },
+        {
+          "name": "Get target profile",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{idToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/userProfile/{{targetUid}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "userProfile", "{{targetUid}}"]
+            },
+            "description": "Fetch another user's profile (requires admin custom claim)."
+          }
+        },
+        {
+          "name": "List linked accounts",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{idToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/accounts",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "accounts"]
+            },
+            "description": "List accounts linked to the caller with default pagination."
+          }
+        },
+        {
+          "name": "List linked accounts (filters)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{idToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/accounts?limit=10&offset=0&sort=displayName&order=asc&q=work",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "accounts"],
+              "query": [
+                { "key": "limit", "value": "10" },
+                { "key": "offset", "value": "0" },
+                { "key": "sort", "value": "displayName" },
+                { "key": "order", "value": "asc" },
+                { "key": "q", "value": "work" }
+              ]
+            },
+            "description": "List linked accounts with pagination, sorting and search."
+          }
+        },
+        {
+          "name": "Link account",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{idToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idToken\": \"{{targetIdToken}}\",\n  \"nickname\": \"Work\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/accounts/link",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "accounts", "link"]
+            },
+            "description": "Link another account using its Firebase ID token as proof of control."
+          }
+        },
+        {
+          "name": "Set preferred account",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{idToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"uid\": \"{{targetUid}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/accounts/preferred",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "accounts", "preferred"]
+            },
+            "description": "Set the preferred account. Send uid as null to clear."
+          }
+        },
+        {
+          "name": "Unlink account",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{idToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/accounts/{{targetUid}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "accounts", "{{targetUid}}"]
+            },
+            "description": "Remove links in both directions between the caller and target UID."
+          }
+        },
+        {
+          "name": "Revoke account access",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{idToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/accounts/{{targetUid}}/revoke",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "accounts", "{{targetUid}}", "revoke"]
+            },
+            "description": "Revoke Firebase refresh tokens for target UID and remove all its links."
+          }
+        }
+      ]
+    }
+  ]
+}
